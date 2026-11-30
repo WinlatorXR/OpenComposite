@@ -21,6 +21,7 @@ public:
 	inline bool StickDeflectPressesTouchpad() const { return stickDeflectPressesTouchpad; }
 	inline bool ControllersAtStartup() const { return controllersAtStartup; }
 	inline bool BackgroundAsScene() const { return backgroundAsScene; }
+	inline bool HmdAsIndex() const { return hmdAsIndex; }
 
 private:
 	static int ini_handler(
@@ -44,6 +45,7 @@ private:
 	bool stickDeflectPressesTouchpad = false;
 	bool controllersAtStartup = false;
 	bool backgroundAsScene = false;
+	bool hmdAsIndex = false;
 };
 
 extern Config oovr_global_configuration;

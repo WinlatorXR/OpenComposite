@@ -398,6 +398,24 @@ uint32_t XrHMD::GetStringTrackedDeviceProperty(vr::ETrackedDeviceProperty prop,
 	if (pErrorL)
 		*pErrorL = vr::TrackedProp_Success;
 
+	// Some games read the headset's identity once at startup, before an interaction profile is known,
+	// and set themselves up for a Rift from the defaults below (L.A. Noire: The VR Case Files asks
+	// for Rift sensors). hmdAsIndex reports a lighthouse-tracked Valve Index from the start instead.
+	if (oovr_global_configuration.HmdAsIndex()) {
+		const char* out = nullptr;
+		if (prop == vr::Prop_TrackingSystemName_String)
+			out = "lighthouse";
+		else if (prop == vr::Prop_ManufacturerName_String)
+			out = "Valve";
+		else if (prop == vr::Prop_ModelNumber_String)
+			out = "Index";
+		if (out) {
+			if (value != NULL && bufferSize > 0)
+				strcpy_s(value, bufferSize, out);
+			return (uint32_t)strlen(out) + 1;
+		}
+	}
+
 	if (profile) {
 		std::optional<std::string> ret = profile->GetProperty<std::string>(prop, HAND_NONE);
 		if (ret.has_value()) {
