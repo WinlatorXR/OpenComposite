@@ -10,6 +10,7 @@
 #include "generated/version.h"
 
 #include "Misc/backtrace.h"
+#include "Misc/Config.h"
 #include "logging.h"
 #include "steamvr_abi.h"
 #include <functional>
@@ -274,6 +275,12 @@ VR_INTERFACE uint32_t VR_CALLTYPE VR_InitInternal2(EVRInitError* peError, EVRApp
 	// GameNative embeds OpenComposite in each Wine process and has no shared
 	// vrserver for background clients. Do not let helpers allocate a competing
 	// OpenXR session; report the spec-defined benign background-app result.
+	// Some games (L.A. Noire: The VR Case Files) check for a headset by starting as a background app
+	// and expect SteamVR to be running already; backgroundAsScene gives them a normal session.
+	if (eApplicationType == VRApplication_Background && oovr_global_configuration.BackgroundAsScene()) {
+		OOVR_LOG("Starting VRApplication_Background as a scene app (backgroundAsScene)");
+		eApplicationType = VRApplication_Scene;
+	}
 	if (eApplicationType == VRApplication_Background) {
 		OOVR_LOG("Ignoring VRApplication_Background: no shared OpenVR server is available");
 		if (peError) *peError = VRInitError_Init_NoServerForBackgroundApp;

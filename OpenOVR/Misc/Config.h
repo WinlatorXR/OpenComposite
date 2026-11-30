@@ -20,6 +20,7 @@ public:
 	inline bool LogAllOpenVRCalls() const { return logAllOpenVRCalls; }
 	inline bool StickDeflectPressesTouchpad() const { return stickDeflectPressesTouchpad; }
 	inline bool ControllersAtStartup() const { return controllersAtStartup; }
+	inline bool BackgroundAsScene() const { return backgroundAsScene; }
 
 private:
 	static int ini_handler(
@@ -42,6 +43,7 @@ private:
 	bool logAllOpenVRCalls = false;
 	bool stickDeflectPressesTouchpad = false;
 	bool controllersAtStartup = false;
+	bool backgroundAsScene = false;
 };
 
 extern Config oovr_global_configuration;
