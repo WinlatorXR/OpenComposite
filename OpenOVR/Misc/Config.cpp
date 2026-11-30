@@ -152,6 +152,8 @@ int Config::ini_handler(void* user, const char* pSection,
 		CFGOPT(bool, logAllOpenVRCalls);
 		CFGOPT(bool, stickDeflectPressesTouchpad);
 		CFGOPT(bool, controllersAtStartup);
+		CFGOPT(bool, backgroundAsScene);
+		CFGOPT(bool, hmdAsIndex);
 	}
 
 #undef CFGOPT
