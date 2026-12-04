@@ -476,6 +476,57 @@ void XrBackend::WaitForTrackingData()
 	}
 }
 
+// A game that submits with Submit_TextureWithPose says which head pose it rendered the eye with. Submit the
+// eye pose that gives (that head pose with the eye's offset from the head), not the one located at
+// WaitGetPoses, so the runtime reprojects the image from where it was really rendered.
+static void UseGameRenderPose(vr::EVREye eye, const vr::HmdMatrix34_t& headToAbsolute, XrCompositionLayerProjectionView& view)
+{
+	glm::mat4 head = S2G_m34(headToAbsolute);
+
+	// Ignore a pose that isn't one: games may set the flag and leave it empty, or scale their world
+	glm::mat3 r(head);
+	float det = glm::determinant(r);
+	bool valid = fabsf(det - 1.0f) < 0.01f;
+	for (int c = 0; c < 3 && valid; c++)
+		valid = fabsf(glm::length(r[c]) - 1.0f) < 0.01f;
+	if (!valid) {
+		OOVR_LOG_ONCE("Game submits with Submit_TextureWithPose but its pose isn't a rotation and position: using our own");
+		return;
+	}
+
+	const XruCachedViews& headViews = xr_gbl->GetCachedViews(xr_gbl->viewSpace);
+	const XrViewStateFlags need = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT;
+	if ((headViews.viewState.viewStateFlags & need) != need || headViews.viewCount != XruEyeCount)
+		return;
+
+	glm::mat4 eyeToAbsolute = head * X2G_om34_pose(headViews.views[eye].pose);
+	XrPosef pose;
+	pose.position = G2X_v3f(glm::vec3(eyeToAbsolute[3]));
+	pose.orientation = G2X_quat(glm::normalize(glm::quat_cast(glm::mat3(eyeToAbsolute))));
+
+	// How far the game's render pose is from the one we'd otherwise submit, every 900 frames
+	static int frames = 0, differ = 0;
+	static float maxMm = 0, maxDeg = 0;
+	glm::vec3 d = X2G_v3f(pose.position) - X2G_v3f(view.pose.position);
+	float mm = glm::length(d) * 1000.0f;
+	float dot = fabsf(glm::dot(X2G_quat(pose.orientation), X2G_quat(view.pose.orientation)));
+	float deg = glm::degrees(2.0f * acosf(std::min(1.0f, dot)));
+	maxMm = std::max(maxMm, mm);
+	maxDeg = std::max(maxDeg, deg);
+	if (eye == vr::Eye_Left) {
+		OOVR_LOG_ONCE("Game submits the pose it rendered with (Submit_TextureWithPose): submitting that pose");
+		differ += (mm > 0.5f || deg > 0.02f);
+		if (++frames == 900) {
+			OOVR_LOGF("Game's render pose differed from the WaitGetPoses one on %d of 900 frames (up to %.1f mm, %.2f deg)",
+			    differ, maxMm, maxDeg);
+			frames = differ = 0;
+			maxMm = maxDeg = 0;
+		}
+	}
+
+	view.pose = pose;
+}
+
 void XrBackend::StoreEyeTexture(
     vr::EVREye eye,
     const vr::Texture_t* texture,
@@ -493,8 +544,11 @@ void XrBackend::StoreEyeTexture(
 	Compositor& comp = *compPtr;
 
 	// If the session is inactive, we may be unable to write to the surface
-	if (sessionActive && renderingFrame)
+	if (sessionActive && renderingFrame) {
+		if (submitFlags & vr::Submit_TextureWithPose)
+			UseGameRenderPose(eye, ((const vr::VRTextureWithPose_t*)texture)->mDeviceToAbsoluteTracking, layer);
 		comp.Invoke(texture, bounds, layer.subImage, (XruEye)eye, submitFlags);
+	}
 
 	submittedEyeTextures = true;
 	lastEyeTextureTime = std::chrono::steady_clock::now();
