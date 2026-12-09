@@ -85,12 +85,27 @@ XrBackend::XrBackend(bool useVulkanTmpGfx, bool useD3D11TmpGfx)
 	}
 
 	// Some games (Google Earth VR) only set up controllers that are present at startup, but the runtime reports
-	// them later. Start with Touch controllers; UpdateInteractionProfile replaces them with the real ones.
+	// them later. Start with the controllers the runtime is expected to report, so a game that reads their type
+	// once sees the right one; UpdateInteractionProfile replaces them with the real ones.
 	if (oovr_global_configuration.ControllersAtStartup() || GetExeName() == "Earth.exe") {
-		const InteractionProfile* touch = InteractionProfile::GetProfileByPath("/interaction_profiles/oculus/touch_controller");
-		hand_left = std::make_shared<XrController>(XrController::XCT_LEFT, *touch);
-		hand_right = std::make_shared<XrController>(XrController::XCT_RIGHT, *touch);
-		hmd->SetInteractionProfile(touch);
+		// The controller type the launcher picked (an OpenXR profile such as /valve/index_controller), else the one
+		// WinlatorXR's runtime ranks first: Index, or Touch for Earth, which was tested with Touch
+		std::string wanted = GetExeName() == "Earth.exe" ? "/oculus/touch_controller" : "/valve/index_controller";
+		const char* chosen = getenv("OPENCOMPOSITE_CONTROLLER_PROFILE");
+		if (chosen && chosen[0])
+			wanted = chosen;
+		// A type without a profile here (Windows Mixed Reality) is never suggested, so the runtime falls back to Index
+		const InteractionProfile* placeholder = nullptr;
+		for (const std::unique_ptr<InteractionProfile>& profile : InteractionProfile::GetProfileList()) {
+			if (profile->GetPath() == "/interaction_profiles" + wanted)
+				placeholder = profile.get();
+		}
+		if (!placeholder)
+			placeholder = InteractionProfile::GetProfileByPath("/interaction_profiles/valve/index_controller");
+		OOVR_LOGF("Controllers present from startup as %s", placeholder->GetPath().c_str());
+		hand_left = std::make_shared<XrController>(XrController::XCT_LEFT, *placeholder);
+		hand_right = std::make_shared<XrController>(XrController::XCT_RIGHT, *placeholder);
+		hmd->SetInteractionProfile(placeholder);
 		placeholderHands = true;
 	}
 }
