@@ -195,8 +195,8 @@ Config::Config()
 
 	// A launcher can turn these on for one game without writing a config file; a config file still overrides them
 	const char* controllersAtStart = getenv("OPENCOMPOSITE_CONTROLLERS_AT_STARTUP");
-	if (controllersAtStart && controllersAtStart[0] == '1')
-		controllersAtStartup = true;
+	if (controllersAtStart && controllersAtStart[0])
+		controllersAtStartup = controllersAtStart[0] == '1';
 
 	const char* stickPress = getenv("OPENCOMPOSITE_STICK_PRESSES_TOUCHPAD");
 	if (stickPress && stickPress[0] == '1')

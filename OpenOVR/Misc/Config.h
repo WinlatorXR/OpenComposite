@@ -43,7 +43,7 @@ private:
 	float hiddenMeshVerticalScale = 1.0f;
 	bool logAllOpenVRCalls = false;
 	bool stickDeflectPressesTouchpad = false;
-	bool controllersAtStartup = false;
+	bool controllersAtStartup = true; // the placeholders follow the chosen controller type, so every game has them
 	bool backgroundAsScene = false;
 	bool hmdAsIndex = false;
 };
