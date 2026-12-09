@@ -665,6 +665,15 @@ private:
 			float y = 0;
 		} deltaState;
 
+		// Only used in digital actions: what each restrict-to-device source returned at the last two syncs it
+		// was read in, so bChanged follows that source rather than whichever hand was read first that frame
+		struct DigitalSourceState {
+			uint64_t serial = 0;
+			bool previous = false;
+			bool current = false;
+		};
+		std::unordered_map<vr::VRInputValueHandle_t, DigitalSourceState> digitalSources;
+
 		// If this is a pose action, we calculate it from the legacy pose inputs rather than giving it
 		// it's own OpenXR action, since it may need some special transforms to make it line up properly.
 		std::unordered_map<const InteractionProfile*, PoseBindingInfo> poseBindingsLeft, poseBindingsRight;

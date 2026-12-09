@@ -1628,14 +1628,17 @@ EVRInputError BaseInput::GetDigitalActionData(VRActionHandle_t action, InputDigi
 		pActionData->activeOrigin = activeOriginFromSubaction(act, allSubactionPathNames[i].c_str());
 	}
 
+	// Compared with what this same source returned before: an action read per hand and for any hand in one
+	// frame shared one previous state, taken from the first read (the left hand), so a right hand press never
+	// changed the any-hand result (Lucky's Tale) and a left hand press changed the right hand's
 	if (pActionData->bActive) {
-		if (syncSerialDigital > act->previousSerial) {
-			const float fState = pActionData->bState ? 1.0f : 0.0f;
-			act->deltaState.x = fState - act->previousState.x;
-			act->previousState.x = fState;
-			act->previousSerial = syncSerialDigital;
+		Action::DigitalSourceState& source = act->digitalSources[ulRestrictToDevice];
+		if (syncSerialDigital != source.serial) {
+			source.previous = source.current;
+			source.current = pActionData->bState;
+			source.serial = syncSerialDigital;
 		}
-		pActionData->bChanged |= act->deltaState.x != 0.0;
+		pActionData->bChanged = source.current != source.previous;
 	}
 
 	// Note it's possible we didn't set any output if this action isn't bound to anything, just leave the
