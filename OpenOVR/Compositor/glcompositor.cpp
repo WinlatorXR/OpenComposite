@@ -199,7 +199,9 @@ void GLBaseCompositor::CheckCreateSwapChain(int width, int height, vr::EColorSpa
 		desc.format = createInfo.format;
 
 	// If the format has changed (or this is the first call), continue on to create the swapchain
-	if (memcmp(&desc, &createInfo, sizeof(desc)) == 0) {
+	// Compare the fields, not the bytes: memcmp also compares the padding after 'type', which holds
+	// whatever was on the stack, and then the swapchain is recreated on every submit
+	if (desc.width == createInfo.width && desc.height == createInfo.height && desc.format == createInfo.format) {
 		return;
 	}
 
