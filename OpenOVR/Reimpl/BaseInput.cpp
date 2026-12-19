@@ -1001,8 +1001,11 @@ void BaseInput::LoadBindingsSet(const InteractionProfile& profile, const std::st
 
 			std::string actionName = lowerStr(item["output"].asString());
 			Action* action = actions.LookupItem(actionName);
-			if (action == nullptr)
-				OOVR_ABORTF("Missing haptic action '%s' in bindings file '%s'", actionName.c_str(), bindingsPath.c_str());
+			if (action == nullptr) {
+				// SteamVR ignores these too: some games ship "output": "none" as a placeholder
+				OOVR_LOGF("WARNING: Ignoring missing haptic action '%s' in bindings file '%s'", actionName.c_str(), bindingsPath.c_str());
+				continue;
+			}
 
 			if (!profile.IsInputPathValid(pathStr)) {
 				OOVR_ABORTF("Built invalid input path %s from pose action %s", pathStr.c_str(), actionName.c_str());
