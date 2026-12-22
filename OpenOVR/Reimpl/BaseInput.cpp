@@ -11,6 +11,7 @@
 #include "Drivers/Backend.h"
 #include "generated/static_bases.gen.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <codecvt>
 #include <cstdint>
@@ -38,6 +39,9 @@
 using namespace vr;
 
 #include "../DrvOpenXR/XrBackend.h"
+#ifdef _WIN32
+#include <Xinput.h>
+#endif
 
 std::string GetExeName(); // DrvOpenXR.cpp
 
@@ -2669,6 +2673,71 @@ VRInputValueHandle_t BaseInput::activeOriginFromSubaction(Action* action, const 
 	return handle;
 }
 
+#ifdef _WIN32
+// Mortal Blitz only pauses on the Start button of a gamepad, which it reads with XInput. Its import of
+// XInputGetState is replaced with this, which adds the left controller's menu button as Start.
+static std::atomic<bool> gamepadStartHeld = false;
+static DWORD(WINAPI* originalXInputGetState)(DWORD, XINPUT_STATE*) = nullptr;
+
+static DWORD WINAPI XInputGetStateWithStart(DWORD user, XINPUT_STATE* state)
+{
+	DWORD result = originalXInputGetState(user, state);
+	if (user != 0 || !state)
+		return result;
+
+	if (result != ERROR_SUCCESS)
+		*state = {};
+	if (gamepadStartHeld)
+		state->Gamepad.wButtons |= XINPUT_GAMEPAD_START;
+	return ERROR_SUCCESS;
+}
+
+static void AddStartToGamepad()
+{
+	BYTE* base = (BYTE*)GetModuleHandleW(nullptr);
+	auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+	DWORD importsRva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+	if (!importsRva)
+		return;
+
+	for (auto* dll = (IMAGE_IMPORT_DESCRIPTOR*)(base + importsRva); dll->Name; dll++) {
+		if (_stricmp((const char*)(base + dll->Name), "XINPUT1_3.dll") != 0 || !dll->OriginalFirstThunk)
+			continue;
+
+		auto* names = (IMAGE_THUNK_DATA*)(base + dll->OriginalFirstThunk);
+		auto* slots = (IMAGE_THUNK_DATA*)(base + dll->FirstThunk);
+		for (; names->u1.AddressOfData; names++, slots++) {
+			// The game imports by ordinal, XInputGetState is 2
+			if (!IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal) || IMAGE_ORDINAL(names->u1.Ordinal) != 2)
+				continue;
+
+			// The game keeps calling this, so the DLL has to stay loaded
+			HMODULE self;
+			DWORD protect;
+			if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)&XInputGetStateWithStart, &self)
+			    || !VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), PAGE_READWRITE, &protect))
+				return;
+			originalXInputGetState = (decltype(originalXInputGetState))slots->u1.Function;
+			slots->u1.Function = (ULONG_PTR)&XInputGetStateWithStart;
+			VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), protect, &protect);
+
+			// It only looks for gamepads at startup and when a device was plugged in
+			EnumWindows([](HWND window, LPARAM) -> BOOL {
+				DWORD process = 0;
+				wchar_t name[32] = {};
+				GetWindowThreadProcessId(window, &process);
+				if (process == GetCurrentProcessId() && GetClassNameW(window, name, 32) && wcscmp(name, L"UnrealWindow") == 0)
+					PostMessageW(window, WM_DEVICECHANGE, 0x0007 /* DBT_DEVNODES_CHANGED */, 0);
+				return TRUE;
+			}, 0);
+			OOVR_LOG("Sending the left menu button as gamepad Start");
+			return;
+		}
+	}
+	OOVR_LOG("XInputGetState import not found, the left menu button will not pause");
+}
+#endif
+
 bool BaseInput::GetLegacyControllerState(vr::TrackedDeviceIndex_t controllerDeviceIndex, vr::VRControllerState_t* state)
 {
 	*state = {};
@@ -2743,6 +2812,92 @@ bool BaseInput::GetLegacyControllerState(vr::TrackedDeviceIndex_t controllerDevi
 	if (oovr_global_configuration.StickDeflectPressesTouchpad() && thumbstick.x * thumbstick.x + thumbstick.y * thumbstick.y > 0.3f * 0.3f) {
 		state->ulButtonPressed |= 1ull << vr::k_EButton_SteamVR_Touchpad;
 		state->ulButtonTouched |= 1ull << vr::k_EButton_SteamVR_Touchpad;
+	}
+
+	// Mortal Blitz never reads the A button. With anything but Vive wands it asks for A/X and B/Y, but its
+	// confirm and cancel keys only come from pressing the pad at the top and at the right, so send those for
+	// the buttons. Its move button is any X offset at all, so pushing the stick straight up did nothing:
+	// report every direction, and a click, as X. A real stick click must not press the pad, since with a
+	// direction it would confirm or cancel. Menus only look at the first button that went down and check
+	// move before cancel, so cancel sends its X offset one poll before it presses the pad, then lets go.
+	// In play move also reloads, while grip, confirm and cancel each swap the weapon. So cancel starts with
+	// a grip press: the swap that starts ignores the rest. The game says to press grip and a button, which
+	// would swap twice, so buttons pressed while grip is held are left out.
+	// On Vive wands the game uses the pad directly, so there pushing the stick has to count as pressing it.
+	static const bool padDirectionsForButtons = GetExeName() == "MortalBlitz-Win64-Shipping.exe";
+	if (padDirectionsForButtons) {
+		const uint64_t padMask = 1ull << vr::k_EButton_SteamVR_Touchpad;
+		const bool stickPushed = thumbstick.x * thumbstick.x + thumbstick.y * thumbstick.y > 0.5f * 0.5f;
+		std::shared_ptr<ITrackedDevice> dev = BackendManager::Instance().GetDevice(controllerDeviceIndex);
+		const InteractionProfile* profile = dev ? dev->GetInteractionProfile() : nullptr;
+		if (profile && profile->GetPath() == "/interaction_profiles/htc/vive_controller") {
+			if (stickPushed) {
+				state->ulButtonPressed |= padMask;
+				state->ulButtonTouched |= padMask;
+			}
+		} else {
+#ifdef _WIN32
+			if (hand == 0) {
+				static const bool added = (AddStartToGamepad(), true);
+				(void)added;
+
+				// Index controllers have no menu button, OXRWXR sends the left one as a trackpad touch there
+				XrActionStateBoolean pad = { XR_TYPE_ACTION_STATE_BOOLEAN };
+				if (ctrl.trackpadTouch) {
+					XrActionStateGetInfo padInfo = { XR_TYPE_ACTION_STATE_GET_INFO };
+					padInfo.action = ctrl.trackpadTouch;
+					OOVR_FAILED_XR_ABORT(xrGetActionStateBoolean(xr_session.get(), &padInfo, &pad));
+				}
+				gamepadStartHeld = pad.currentState || (state->ulButtonPressed & (1ull << vr::k_EButton_System));
+			}
+#endif
+
+			const uint64_t gripMask = 1ull << vr::k_EButton_Grip;
+			bool confirm = state->ulButtonPressed & (1ull << vr::k_EButton_A);
+			bool cancel = state->ulButtonPressed & (1ull << vr::k_EButton_ApplicationMenu);
+
+			static bool lastButton[2] = {};
+			static bool withGrip[2] = {}; // The held button was pressed during a grip
+			const bool button = confirm || cancel;
+			if (!button)
+				withGrip[hand] = false;
+			else if (!lastButton[hand])
+				withGrip[hand] = state->ulButtonPressed & gripMask;
+			lastButton[hand] = button;
+			if (withGrip[hand])
+				confirm = cancel = false;
+
+			const bool move = stickPushed || (state->ulButtonPressed & padMask);
+
+			static bool lastCancel[2] = {};
+			static int cancelPolls[2] = {}; // How many more polls to send cancel for
+			if (cancel && !lastCancel[hand])
+				cancelPolls[hand] = 3;
+			lastCancel[hand] = cancel;
+
+			bool pressPad = false;
+			thumbstick = {};
+			if (cancelPolls[hand] > 0) {
+				if (cancelPolls[hand] == 3)
+					state->ulButtonPressed |= gripMask;
+				else
+					thumbstick.x = 0.02f;
+				pressPad = cancelPolls[hand] == 1;
+				cancelPolls[hand]--;
+			} else if (confirm) {
+				pressPad = true;
+				thumbstick.y = 0.02f;
+			} else if (move) {
+				thumbstick.x = 1.0f;
+			}
+
+			state->ulButtonPressed &= ~padMask;
+			state->ulButtonTouched &= ~padMask;
+			if (pressPad)
+				state->ulButtonPressed |= padMask;
+			if (thumbstick.x != 0.0f || thumbstick.y != 0.0f)
+				state->ulButtonTouched |= padMask; // The axes are only read while the pad is touched
+		}
 	}
 
 	VRControllerAxis_t& trigger = state->rAxis[1];
