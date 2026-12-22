@@ -2745,6 +2745,76 @@ bool BaseInput::GetLegacyControllerState(vr::TrackedDeviceIndex_t controllerDevi
 		state->ulButtonTouched |= 1ull << vr::k_EButton_SteamVR_Touchpad;
 	}
 
+	// Mortal Blitz never reads the A button. With anything but Vive wands it asks for A/X and B/Y, but its
+	// confirm and cancel keys only come from pressing the pad at the top and at the right, so send those for
+	// the buttons. Its move button is any X offset at all, so pushing the stick straight up did nothing:
+	// report every direction, and a click, as X. A real stick click must not press the pad, since with a
+	// direction it would confirm or cancel. Menus only look at the first button that went down and check
+	// move before cancel, so cancel sends its X offset one poll before it presses the pad, then lets go.
+	// In play move also reloads, while grip, confirm and cancel each swap the weapon. So cancel starts with
+	// a grip press: the swap that starts ignores the rest. The game says to press grip and a button, which
+	// would swap twice, so buttons pressed while grip is held are left out.
+	// On Vive wands the game uses the pad directly, so there pushing the stick has to count as pressing it.
+	static const bool padDirectionsForButtons = GetExeName() == "MortalBlitz-Win64-Shipping.exe";
+	if (padDirectionsForButtons) {
+		const uint64_t padMask = 1ull << vr::k_EButton_SteamVR_Touchpad;
+		const bool stickPushed = thumbstick.x * thumbstick.x + thumbstick.y * thumbstick.y > 0.5f * 0.5f;
+		std::shared_ptr<ITrackedDevice> dev = BackendManager::Instance().GetDevice(controllerDeviceIndex);
+		const InteractionProfile* profile = dev ? dev->GetInteractionProfile() : nullptr;
+		if (profile && profile->GetPath() == "/interaction_profiles/htc/vive_controller") {
+			if (stickPushed) {
+				state->ulButtonPressed |= padMask;
+				state->ulButtonTouched |= padMask;
+			}
+		} else {
+			const uint64_t gripMask = 1ull << vr::k_EButton_Grip;
+			bool confirm = state->ulButtonPressed & (1ull << vr::k_EButton_A);
+			bool cancel = state->ulButtonPressed & (1ull << vr::k_EButton_ApplicationMenu);
+
+			static bool lastButton[2] = {};
+			static bool withGrip[2] = {}; // The held button was pressed during a grip
+			const bool button = confirm || cancel;
+			if (!button)
+				withGrip[hand] = false;
+			else if (!lastButton[hand])
+				withGrip[hand] = state->ulButtonPressed & gripMask;
+			lastButton[hand] = button;
+			if (withGrip[hand])
+				confirm = cancel = false;
+
+			const bool move = stickPushed || (state->ulButtonPressed & padMask);
+
+			static bool lastCancel[2] = {};
+			static int cancelPolls[2] = {}; // How many more polls to send cancel for
+			if (cancel && !lastCancel[hand])
+				cancelPolls[hand] = 3;
+			lastCancel[hand] = cancel;
+
+			bool pressPad = false;
+			thumbstick = {};
+			if (cancelPolls[hand] > 0) {
+				if (cancelPolls[hand] == 3)
+					state->ulButtonPressed |= gripMask;
+				else
+					thumbstick.x = 0.02f;
+				pressPad = cancelPolls[hand] == 1;
+				cancelPolls[hand]--;
+			} else if (confirm) {
+				pressPad = true;
+				thumbstick.y = 0.02f;
+			} else if (move) {
+				thumbstick.x = 1.0f;
+			}
+
+			state->ulButtonPressed &= ~padMask;
+			state->ulButtonTouched &= ~padMask;
+			if (pressPad)
+				state->ulButtonPressed |= padMask;
+			if (thumbstick.x != 0.0f || thumbstick.y != 0.0f)
+				state->ulButtonTouched |= padMask; // The axes are only read while the pad is touched
+		}
+	}
+
 	VRControllerAxis_t& trigger = state->rAxis[1];
 	trigger.x = readFloat(ctrl.trigger);
 	trigger.y = 0;
