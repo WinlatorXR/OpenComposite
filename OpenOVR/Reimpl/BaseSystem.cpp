@@ -687,7 +687,24 @@ bool BaseSystem::PollNextEventWithPoseAndOverlays(ETrackingUniverseOrigin eOrigi
 
 bool BaseSystem::GetEyeTrackedFoveationCenter(HmdVector2_t* pNdcLeft, HmdVector2_t* pNdcRight)
 {
-	return false;
+	// Without eye tracking, Half-Life 2: VR Mod uses its own centre, but converts it from -1..1 to 0..1 twice,
+	// so the sharp area sits up and to the right. Give it the point straight ahead instead.
+	static const bool needsCentre = GetExeName() == "hl2.exe";
+	if (!needsCentre || !xr_gbl || !pNdcLeft || !pNdcRight)
+		return false;
+
+	const XruCachedViews cachedViews = xr_gbl->GetCachedViews(xr_gbl->seatedSpace);
+	HmdVector2_t* centres[] = { pNdcLeft, pNdcRight };
+	for (int eye = 0; eye < 2; eye++) {
+		const XrFovf& fov = cachedViews.views[eye].fov;
+		float l = tanf(fov.angleLeft), r = tanf(fov.angleRight), u = tanf(fov.angleUp), d = tanf(fov.angleDown);
+		if (r == l || u == d)
+			return false;
+		centres[eye]->v[0] = -(l + r) / (r - l);
+		centres[eye]->v[1] = -(u + d) / (u - d);
+	}
+	OOVR_LOG_ONCEF("Foveation centre: left %.3f %.3f, right %.3f %.3f", pNdcLeft->v[0], pNdcLeft->v[1], pNdcRight->v[0], pNdcRight->v[1]);
+	return true;
 }
 
 bool BaseSystem::GetEyeTrackedFoveationCenterForProjection(const HmdMatrix44_t* pProjMat, HmdVector2_t* pNdc)
