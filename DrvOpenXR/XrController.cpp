@@ -4,6 +4,8 @@
 #include "../OpenOVR/Misc/xrmoreutils.h"
 #include "../OpenOVR/Reimpl/BaseInput.h"
 #include "generated/static_bases.gen.h"
+#include <chrono>
+#include <thread>
 
 std::string GetExeName(); // DrvOpenXR.cpp
 
@@ -185,6 +187,12 @@ void XrController::GetPose(vr::ETrackingUniverseOrigin origin, vr::TrackedDevice
 	BaseInput* input = GetUnsafeBaseInput();
 	if (input == nullptr)
 		return;
+
+	// Null during a session restart, as in XrHMD::GetPose
+	while (!xr_gbl) {
+		using namespace std::chrono_literals;
+		std::this_thread::sleep_for(20ms);
+	}
 
 	// Lie and say the pose is valid if the actions haven't even been loaded yet.
 	// This is a workaround for games like DCS, which appear to require valid poses before
